@@ -160,6 +160,7 @@ input(name=INPUT_DESCRIPTION_SwitchStopLimitPointsLevelHotKey) string SwitchStop
 input(name=INPUT_DESCRIPTION_SwitchCostsPanelHotKey) string SwitchCostsPanelHotKey = "Shift+C"; // SwitchCostsPanelHotKey: Show/hide the Costs side panel.
 input group INPUT_GROUP_DESCRIPTION_MISCELLANEOUS
 input(name=INPUT_DESCRIPTION_TP_Multiplier) double TP_Multiplier = 1; // TP Multiplier for SL value (for take-profit button).
+input string TPMultipliers = "1.2,3.0"; // Comma-separated TP multipliers (TP1, TP2, ...)
 input(name=INPUT_DESCRIPTION_UseCommissionToSetTPDistance) bool UseCommissionToSetTPDistance = false; // UseCommissionToSetTPDistance: For TP button.
 input(name=INPUT_DESCRIPTION_ShowSpread) SHOW_SPREAD ShowSpread = No; // ShowSpread: Show current spread in points or as an SL ratio.
 input(name=INPUT_DESCRIPTION_AdditionalFunds) double AdditionalFunds = 0; // AdditionalFunds: Added to account balance for risk calculation.
@@ -207,9 +208,56 @@ int Mouse_Last_X = 0, Mouse_Last_Y = 0; // For SL/TP hotkeys.
 color LongButtonColorAdjusted, ShortButtonColorAdjusted, TradeButtonColorAdjusted; // Based on the DarkMode setting.
 bool DetectedColorMode;
 HotkeyDef Hotkeys[HK_COUNT];
+double ParsedTPMultipliers[];
+
+void ParseTPMultipliers()
+{
+    ArrayResize(ParsedTPMultipliers, 0);
+    if (StringLen(TPMultipliers) == 0) return;
+
+    string parts[];
+    int count = StringSplit(TPMultipliers, ',', parts);
+    for (int i = 0; i < count; i++)
+    {
+        string part = parts[i];
+        StringTrimLeft(part);
+        StringTrimRight(part);
+        if (StringLen(part) == 0) continue;
+
+        double val = StringToDouble(part);
+        if (val <= 0) continue;
+
+        int idx = ArraySize(ParsedTPMultipliers);
+        ArrayResize(ParsedTPMultipliers, idx + 1);
+        ParsedTPMultipliers[idx] = val;
+    }
+}
+
+double GetTPMultiplier(int tp_index)
+{
+    if ((tp_index >= 0) && (tp_index < ArraySize(ParsedTPMultipliers)) && (ParsedTPMultipliers[tp_index] > 0))
+        return ParsedTPMultipliers[tp_index];
+    return sets.TPMultiplier;
+}
+
+void SetTPMultiplier(int tp_index, double value)
+{
+    if (tp_index < 0) return;
+    int old_size = ArraySize(ParsedTPMultipliers);
+    if (tp_index >= old_size)
+    {
+        ArrayResize(ParsedTPMultipliers, tp_index + 1);
+        for (int i = old_size; i < tp_index; i++)
+        {
+            ParsedTPMultipliers[i] = sets.TPMultiplier;
+        }
+    }
+    ParsedTPMultipliers[tp_index] = value;
+}
 
 int OnInit()
 {
+    ParseTPMultipliers();
     if (AutoDetectDarkMode) DetectedColorMode = DetectDarkMode();
     else DetectedColorMode = DarkMode;
     
@@ -856,6 +904,12 @@ void OnChartEvent(const int id,
                 int i = (int)StringToInteger(StringSubstr(sparam, StringLen(ExtDialog.Name() + "m_EdtAdditionalTPEdits"))) - 1;
                 ExtDialog.UpdateAdditionalTPEdit(i);
             }
+            // Additional take-profit multiplier field #N on Main tab.
+            else if (StringSubstr(sparam, 0, StringLen(ExtDialog.Name() + "m_EdtAdditionalTPMultipliers")) == ExtDialog.Name() + "m_EdtAdditionalTPMultipliers")
+            {
+                int i = (int)StringToInteger(StringSubstr(sparam, StringLen(ExtDialog.Name() + "m_EdtAdditionalTPMultipliers"))) - 1;
+                ExtDialog.UpdateAdditionalTPMultiplier(i);
+            }
             // Take-profit field #N on Trading tab.
             else if (StringSubstr(sparam, 0, StringLen(ExtDialog.Name() + "m_EdtTradingTPEdit")) == ExtDialog.Name() + "m_EdtTradingTPEdit")
             {
@@ -882,6 +936,12 @@ void OnChartEvent(const int id,
             {
                 int i = (int)StringToInteger(StringSubstr(sparam, StringLen(ExtDialog.Name() + "m_BtnAdditionalTPButtonsDecrease"))) - 1;
                 ExtDialog.ProcessAdditionalTPButtonsDecrease(i);
+            }
+            // Additional take-profit "TP x" button #N on Main tab.
+            else if (StringSubstr(sparam, 0, StringLen(ExtDialog.Name() + "m_BtnAdditionalTPButtons")) == ExtDialog.Name() + "m_BtnAdditionalTPButtons")
+            {
+                int i = (int)StringToInteger(StringSubstr(sparam, StringLen(ExtDialog.Name() + "m_BtnAdditionalTPButtons"))) - 1;
+                ExtDialog.ProcessAdditionalTPButtonClick(i);
             }
             // Because there is a bug that keeps a control's Id() = -1 if it is created after the panel is initialized. So, it cannot be processed with the panel's event processor.
             else if (sparam == ExtDialog.Name() + "m_BtnTakeProfitsNumberRemove")

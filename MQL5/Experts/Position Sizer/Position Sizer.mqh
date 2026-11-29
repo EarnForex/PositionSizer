@@ -26,7 +26,8 @@ private:
     CEdit            TradingTPShareEdits[];
 
     // Extra TP fields for the Main tab.
-    CLabel           AdditionalTPLabels[], AdditionalTPWarnings[];
+    CLabel           AdditionalTPWarnings[];
+    CButton          AdditionalTPButtons[];
     CButton          AdditionalTPButtonsIncrease[], AdditionalTPButtonsDecrease[];
     // Store ordered and named panel objects arranged by tabs.
     CPanelList       *MainTabList, *RiskTabList, *MarginTabList, *SwapsTabList, *TradingTabList, *PersistentList, *CostsPanelList; // PersisntentList can be potentially used for Strategy Tester event tracking in the future. CostsPanelList - the Costs side panel.
@@ -112,8 +113,12 @@ public:
     virtual void     Maximize();
     virtual void     Minimize();
     virtual void     ProcessTPChange(const bool tp_button_click);
+            double   CalculateTPPriceForMultiplier(const double mult);
             void     DoPrefillAdditionalTPsBasedOnMain();
     CEdit            AdditionalTPEdits[];
+    CEdit            AdditionalTPMultipliers[];
+    virtual void     UpdateAdditionalTPMultiplier(int i);
+    virtual void     ProcessAdditionalTPButtonClick(int i);
     CButton          m_OutsideTradeButton;
     CHorizontalRadioGroup m_RgpIncludeOrders, m_RgpIncludeSymbols, m_RgpIncludeDirections, m_RgpMarginUtilizationBase, m_RgpIncludeOrdersMargin, m_RgpIncludeSymbolsMargin, m_RgpIncludeDirectionsMargin; // Public because TesterSupport.mqh accesses the radio groups directly.
             void     MoveOutsideTradeButton();
@@ -762,7 +767,8 @@ bool CPositionSizeCalculator::CreateObjects()
     if (sets.TakeProfitsNumber > 1)
     {
         // -1 because there is already one main TP level.
-        ArrayResize(AdditionalTPLabels, sets.TakeProfitsNumber - 1);
+        ArrayResize(AdditionalTPButtons, sets.TakeProfitsNumber - 1);
+        ArrayResize(AdditionalTPMultipliers, sets.TakeProfitsNumber - 1);
         ArrayResize(AdditionalTPEdits, sets.TakeProfitsNumber - 1);
         ArrayResize(AdditionalTPWarnings, sets.TakeProfitsNumber - 1);
         ArrayResize(AdditionalTPButtonsIncrease, sets.TakeProfitsNumber - 1);
@@ -785,7 +791,9 @@ bool CPositionSizeCalculator::CreateObjects()
                 // Because only one Remove button is needed.
                 if (!ButtonCreate(MainTabList, m_BtnTakeProfitsNumberRemove, first_column_start, y, first_column_start + v_spacing * 4 - 1, y + element_height, "m_BtnTakeProfitsNumberRemove", "x", TRANSLATION_TOOLTIP_TAKEPROFIT_REMOVE))                                                                                                                                                                                          return false;
             }
-            if (!LabelCreate(MainTabList, AdditionalTPLabels[i], first_column_start + v_spacing * 4, y, first_column_start + normal_label_width, y + element_height, "m_LblAdditionalTPLabels" + IntegerToString(i + 2), additional_tp_label_beginning + IntegerToString(i + 2) + additional_tp_label_end))                                                                                                                           return false;
+            if (!ButtonCreate(MainTabList, AdditionalTPButtons[i], first_column_start + v_spacing * 4, y, first_column_start + v_spacing * 3 + normal_label_width / 2, y + element_height, "m_BtnAdditionalTPButtons" + IntegerToString(i + 2), takeprofit_label_text, TRANSLATION_TOOLTIP_BUTTON_TP))                                                                                                                               return false;
+            double mult = GetTPMultiplier(i + 1);
+            if (!EditCreate(MainTabList, AdditionalTPMultipliers[i], first_column_start + v_spacing * 4 + normal_label_width / 2, y, first_column_start + normal_label_width, y + element_height, "m_EdtAdditionalTPMultipliers" + IntegerToString(i + 2), DoubleToString(mult, CountDecimalPlaces(mult))))                                                                                                                   return false;
             if (!EditCreate(MainTabList, AdditionalTPEdits[i], second_column_start, y, second_column_start + normal_edit_width, y + element_height, "m_EdtAdditionalTPEdits" + IntegerToString(i + 2), ""))                                                                                                                                                                                                                           return false;
             if (!ButtonCreate(MainTabList, AdditionalTPButtonsIncrease[i], second_column_start + normal_edit_width + 1, y, second_column_start + normal_edit_width + v_spacing * 4, y + element_height / 2, "m_BtnAdditionalTPButtonsIncrease" + IntegerToString(i + 2), "+", TRANSLATION_TOOLTIP_TAKEPROFIT_INCREASE_MULTIPLE + " #" + IntegerToString(i + 2) + " " + TRANSLATION_TOOLTIP_TAKEPROFIT_BY_ONE_POINT))                  return false;
             if (!ButtonCreate(MainTabList, AdditionalTPButtonsDecrease[i], second_column_start + normal_edit_width + 1, y + element_height / 2, second_column_start + normal_edit_width + v_spacing * 4, y + element_height, "m_BtnAdditionalTPButtonsDecrease" + IntegerToString(i + 2), "-", TRANSLATION_TOOLTIP_TAKEPROFIT_DECREASE_MULTIPLE + " #" + IntegerToString(i + 2) + " " + TRANSLATION_TOOLTIP_TAKEPROFIT_BY_ONE_POINT)) return false;
@@ -1541,7 +1549,10 @@ bool CPositionSizeCalculator::InitObjects()
     if (!m_EdtTPMultiplier.TextAlign(ALIGN_LEFT))                       return false;
     if (sets.TakeProfitsNumber > 1)
         for (int i = 0; i < sets.TakeProfitsNumber - 1; i++)
+        {
             if (!AdditionalTPEdits[i].TextAlign(align))                 return false;
+            if (!AdditionalTPMultipliers[i].TextAlign(ALIGN_LEFT))      return false;
+        }
     if (!m_EdtStopPrice.TextAlign(align))                               return false;
     if (!m_EdtCommissionSize.TextAlign(align))                          return false;
     if (!HideAccSize) if (!m_EdtAccount.TextAlign(align))               return false;
@@ -1689,9 +1700,18 @@ bool CPositionSizeCalculator::InitObjects()
 
 void CPositionSizeCalculator::InitControlsValues()
 {
-    if (sets.TPMultiplier < 0.999 || sets.TPMultiplier > 1.001)
+    double mult0 = (sets.TakeProfitsNumber > 1) ? GetTPMultiplier(0) : sets.TPMultiplier;
+    if ((sets.TakeProfitsNumber > 1) || (mult0 < 0.999) || (mult0 > 1.001))
     {
-        m_EdtTPMultiplier.Text(DoubleToString(sets.TPMultiplier, CountDecimalPlaces(sets.TPMultiplier)));
+        m_EdtTPMultiplier.Text(DoubleToString(mult0, CountDecimalPlaces(mult0)));
+    }
+    if (sets.TakeProfitsNumber > 1)
+    {
+        for (int i = 0; i < sets.TakeProfitsNumber - 1; i++)
+        {
+            double mult = GetTPMultiplier(i + 1);
+            AdditionalTPMultipliers[i].Text(DoubleToString(mult, CountDecimalPlaces(mult)));
+        }
     }
 
     if (sets.EntryType == Pending)
@@ -2768,7 +2788,8 @@ void CPositionSizeCalculator::ShowMain()
             for (int i = 0; i < sets.TakeProfitsNumber - 1; i++)
             {
                 AdditionalTPEdits[i].Show();
-                AdditionalTPLabels[i].Show();
+                AdditionalTPMultipliers[i].Show();
+                AdditionalTPButtons[i].Show();
                 AdditionalTPButtonsIncrease[i].Show();
                 AdditionalTPButtonsDecrease[i].Show();
                 AdditionalTPWarnings[i].Show();
@@ -3020,7 +3041,9 @@ void CPositionSizeCalculator::DoPrefillAdditionalTPsBasedOnMain()
     }
 }
 
-void CPositionSizeCalculator::ProcessTPChange(const bool tp_button_click)
+double GetTPMultiplier(int tp_index);
+
+double CPositionSizeCalculator::CalculateTPPriceForMultiplier(const double mult)
 {
     double tp_distance = 0;
     if ((UseCommissionToSetTPDistance) && (sets.CommissionPerLot != 0))
@@ -3035,18 +3058,61 @@ void CPositionSizeCalculator::ProcessTPChange(const bool tp_button_click)
         // Profit = Risk * N + Commission * 2.
         // TP distance =  (Risk * N + Commission * 2) / Point_value.
         if ((UnitCost_reward != 0) && (OutputPositionSize != 0) && (TickSize != 0))
-            tp_distance = (BaseRiskMoney * sets.TPMultiplier + OutputPositionSize * commission * 2) / (OutputPositionSize * UnitCost_reward / TickSize);
+            tp_distance = (BaseRiskMoney * mult + OutputPositionSize * commission * 2) / (OutputPositionSize * UnitCost_reward / TickSize);
         if (tEntryLevel < tStopLossLevel) tp_distance = -tp_distance;
     }
-    else tp_distance = (tEntryLevel - tStopLossLevel) * sets.TPMultiplier;
+    else tp_distance = (tEntryLevel - tStopLossLevel) * mult;
 
-    sets.TakeProfitLevel = NormalizeDouble(tEntryLevel + tp_distance, _Digits);
+    double tp_price = NormalizeDouble(tEntryLevel + tp_distance, _Digits);
+    if (TickSize > 0) tp_price = NormalizeDouble(MathRound(tp_price / TickSize) * TickSize, _Digits);
+    return tp_price;
+}
 
-    if (tTakeProfitLevel != sets.TakeProfitLevel)
+void CPositionSizeCalculator::ProcessTPChange(const bool tp_button_click)
+{
+    double new_tp[];
+    ArrayResize(new_tp, sets.TakeProfitsNumber);
+    if (sets.TakeProfitsNumber > 1)
     {
-        if ((PrefillAdditionalTPsBasedOnMain) && (sets.TakeProfitsNumber > 1))
+        for (int i = 0; i < sets.TakeProfitsNumber; i++)
         {
-            DoPrefillAdditionalTPsBasedOnMain();
+            new_tp[i] = CalculateTPPriceForMultiplier(GetTPMultiplier(i));
+        }
+        sets.TakeProfitLevel = new_tp[0];
+    }
+    else
+    {
+        new_tp[0] = CalculateTPPriceForMultiplier(sets.TPMultiplier);
+        sets.TakeProfitLevel = new_tp[0];
+    }
+
+    bool tp_changed = (tTakeProfitLevel != sets.TakeProfitLevel);
+    if ((!tp_changed) && (sets.TakeProfitsNumber > 1))
+    {
+        for (int i = 0; i < sets.TakeProfitsNumber; i++)
+        {
+            if (sets.TP[i] != new_tp[i])
+            {
+                tp_changed = true;
+                break;
+            }
+        }
+    }
+
+    if (tp_changed)
+    {
+        if (sets.TakeProfitsNumber > 1)
+        {
+            for (int i = 0; i < sets.TakeProfitsNumber; i++)
+            {
+                sets.TP[i] = new_tp[i];
+                TradingTPEdits[i].Text(DoubleToString(sets.TP[i], _Digits));
+                if (i > 0)
+                {
+                    if (!sets.TPDistanceInPoints) AdditionalTPEdits[i - 1].Text(DoubleToString(sets.TP[i], _Digits));
+                    else AdditionalTPEdits[i - 1].Text(IntegerToString((int)MathRound(MathAbs(sets.TP[i] - tEntryLevel) / _Point)));
+                }
+            }
         }
         tTakeProfitLevel = sets.TakeProfitLevel;
         if (sets.ATRMultiplierSL > 0)
@@ -3102,8 +3168,16 @@ void CPositionSizeCalculator::ProcessTPChange(const bool tp_button_click)
         }
         for (int i = 1; i < sets.TakeProfitsNumber; i++)
         {
-            ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTABLE, true);
-            if (DefaultLinesSelected) ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTED, true);
+            if (!sets.TPLockedOnSL)
+            {
+                ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTABLE, true);
+                if (DefaultLinesSelected) ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTED, true);
+            }
+            else
+            {
+                ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTED, false);
+                ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTABLE, false);
+            }
         }
 
         if (StringToDouble(m_EdtTP.Text()) == 0) // Hide.
@@ -4234,7 +4308,8 @@ void CPositionSizeCalculator::OnClickBtnTakeProfitsNumberAdd()
     if (sets.TakeProfitsNumber > MaxTakeProfitsNumber)
     {
         // "- 1" because there is already one main TP level.
-        ArrayResize(AdditionalTPLabels, sets.TakeProfitsNumber - 1);
+        ArrayResize(AdditionalTPButtons, sets.TakeProfitsNumber - 1);
+        ArrayResize(AdditionalTPMultipliers, sets.TakeProfitsNumber - 1);
         ArrayResize(AdditionalTPEdits, sets.TakeProfitsNumber - 1);
         ArrayResize(AdditionalTPWarnings, sets.TakeProfitsNumber - 1);
         ArrayResize(AdditionalTPButtonsIncrease, sets.TakeProfitsNumber - 1);
@@ -4339,13 +4414,25 @@ void CPositionSizeCalculator::OnClickBtnTakeProfitsNumberAdd()
     if (MaxTakeProfitsNumber < sets.TakeProfitsNumber)
     {
         int i = sets.TakeProfitsNumber - 2;
-        name = "m_LblAdditionalTPLabels" + IntegerToString(i + 2);
-        LabelCreate(MainTabList, AdditionalTPLabels[i], first_column_start + v_spacing * 4, y, first_column_start + normal_label_width, y + element_height, name, additional_tp_label_beginning + IntegerToString(i + 2) + additional_tp_label_end);
+        name = "m_BtnAdditionalTPButtons" + IntegerToString(i + 2);
+        ButtonCreate(MainTabList, AdditionalTPButtons[i], first_column_start + v_spacing * 4, y, first_column_start + v_spacing * 3 + normal_label_width / 2, y + element_height, name, TRANSLATION_BUTTON_TP + " x", TRANSLATION_TOOLTIP_BUTTON_TP);
         if (DetectedColorMode)
         {
-            AdditionalTPLabels[i].Color(DARKMODE_TEXT_COLOR);
+            AdditionalTPButtons[i].ColorBackground(DARKMODE_BUTTON_BG_COLOR);
+            AdditionalTPButtons[i].ColorBorder(DARKMODE_CONTROL_BORDER_COLOR);
         }
         MainTabList.MoveListElementByName(name, index);
+
+        name = "m_EdtAdditionalTPMultipliers" + IntegerToString(i + 2);
+        double mult = GetTPMultiplier(i + 1);
+        EditCreate(MainTabList, AdditionalTPMultipliers[i], first_column_start + v_spacing * 4 + normal_label_width / 2, y, first_column_start + normal_label_width, y + element_height, name, DoubleToString(mult, CountDecimalPlaces(mult)));
+        AdditionalTPMultipliers[i].TextAlign(ALIGN_LEFT);
+        if (DetectedColorMode)
+        {
+            AdditionalTPMultipliers[i].ColorBackground(DARKMODE_EDIT_BG_COLOR);
+            AdditionalTPMultipliers[i].ColorBorder(DARKMODE_CONTROL_BORDER_COLOR);
+        }
+        MainTabList.MoveListElementByName(name, index + 1);
 
         name = "m_EdtAdditionalTPEdits" + IntegerToString(i + 2);
         EditCreate(MainTabList, AdditionalTPEdits[i], second_column_start, y, second_column_start + normal_edit_width, y + element_height, name, "");
@@ -4355,7 +4442,7 @@ void CPositionSizeCalculator::OnClickBtnTakeProfitsNumberAdd()
             AdditionalTPEdits[i].ColorBackground(DARKMODE_EDIT_BG_COLOR);
             AdditionalTPEdits[i].ColorBorder(DARKMODE_CONTROL_BORDER_COLOR);
         }
-        MainTabList.MoveListElementByName(name, index + 1);
+        MainTabList.MoveListElementByName(name, index + 2);
 
         name = "m_BtnAdditionalTPButtonsIncrease" + IntegerToString(i + 2);
         ButtonCreate(MainTabList, AdditionalTPButtonsIncrease[i], second_column_start + normal_edit_width + 1, y, second_column_start + normal_edit_width + v_spacing * 4, y + element_height / 2, name, "+", TRANSLATION_TOOLTIP_TAKEPROFIT_INCREASE_MULTIPLE + " #" + IntegerToString(i + 2) + " " + TRANSLATION_TOOLTIP_TAKEPROFIT_BY_ONE_POINT);
@@ -4364,7 +4451,7 @@ void CPositionSizeCalculator::OnClickBtnTakeProfitsNumberAdd()
             AdditionalTPButtonsIncrease[i].ColorBackground(DARKMODE_BUTTON_BG_COLOR);
             AdditionalTPButtonsIncrease[i].ColorBorder(DARKMODE_CONTROL_BORDER_COLOR);
         }
-        MainTabList.MoveListElementByName(name, index + 2);
+        MainTabList.MoveListElementByName(name, index + 3);
 
         name = "m_BtnAdditionalTPButtonsDecrease" + IntegerToString(i + 2);
         ButtonCreate(MainTabList, AdditionalTPButtonsDecrease[i], second_column_start + normal_edit_width + 1, y + element_height / 2, second_column_start + normal_edit_width + v_spacing * 4, y + element_height, name, "-", TRANSLATION_TOOLTIP_TAKEPROFIT_DECREASE_MULTIPLE + " #" + IntegerToString(i + 2) + " " + TRANSLATION_TOOLTIP_TAKEPROFIT_BY_ONE_POINT);
@@ -4373,7 +4460,7 @@ void CPositionSizeCalculator::OnClickBtnTakeProfitsNumberAdd()
             AdditionalTPButtonsDecrease[i].ColorBackground(DARKMODE_BUTTON_BG_COLOR);
             AdditionalTPButtonsDecrease[i].ColorBorder(DARKMODE_CONTROL_BORDER_COLOR);
         }
-        MainTabList.MoveListElementByName(name, index + 3);
+        MainTabList.MoveListElementByName(name, index + 4);
 
         name = "m_LblAdditionalTPWarnings" + IntegerToString(i + 2);
         LabelCreate(MainTabList, AdditionalTPWarnings[i], third_column_start, y, third_column_start + narrow_label_width, y + element_height, name, " ");
@@ -4381,7 +4468,7 @@ void CPositionSizeCalculator::OnClickBtnTakeProfitsNumberAdd()
         {
             AdditionalTPWarnings[i].Color(DARKMODE_TEXT_COLOR);
         }
-        MainTabList.MoveListElementByName(name, index + 4);
+        MainTabList.MoveListElementByName(name, index + 5);
     }
 
     // Proceed to generating new panel fields for the Trading tab.
@@ -4614,7 +4701,8 @@ void CPositionSizeCalculator::OnClickBtnTakeProfitsNumberRemove()
 
     // Hide Main panel fields for the deleted TP.
     int i = sets.TakeProfitsNumber - 2;
-    AdditionalTPLabels[i].Hide();
+    AdditionalTPButtons[i].Hide();
+    AdditionalTPMultipliers[i].Hide();
     AdditionalTPEdits[i].Hide();
     AdditionalTPButtonsIncrease[i].Hide();
     AdditionalTPButtonsDecrease[i].Hide();
@@ -4879,8 +4967,16 @@ void CPositionSizeCalculator::OnEndEditEdtTP()
         }
         for (int i = 1; i < sets.TakeProfitsNumber; i++)
         {
-            ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTABLE, true);
-            if (DefaultLinesSelected) ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTED, true);
+            if (!sets.TPLockedOnSL)
+            {
+                ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTABLE, true);
+                if (DefaultLinesSelected) ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTED, true);
+            }
+            else
+            {
+                ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTED, false);
+                ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTABLE, false);
+            }
         }
 
         if (StringToDouble(s) == 0) // Hide.
@@ -4965,23 +5061,71 @@ void CPositionSizeCalculator::OnChangeChkTPLockedOnSL()
         {
             ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine", OBJPROP_SELECTABLE, true);
             ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine", OBJPROP_SELECTED, sets.WasSelectedTakeProfitLine);
+            for (int i = 1; i < sets.TakeProfitsNumber; i++)
+            {
+                ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTABLE, true);
+                if (DefaultLinesSelected) ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTED, true);
+            }
         }
         else
         {
             sets.WasSelectedTakeProfitLine = ObjectGetInteger(ChartID(), ObjectPrefix + "TakeProfitLine", OBJPROP_SELECTED);
             ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine", OBJPROP_SELECTED, false);
             ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine", OBJPROP_SELECTABLE, false);
+            for (int i = 1; i < sets.TakeProfitsNumber; i++)
+            {
+                ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTED, false);
+                ObjectSetInteger(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_SELECTABLE, false);
+            }
             if (sets.TakeProfitLevel != 0) ProcessTPChange(true);
         }
     }
 }
 
+void SetTPMultiplier(int tp_index, double value);
+
 void CPositionSizeCalculator::OnEndEditEdtTPMultiplier()
 {
     string s = m_EdtTPMultiplier.Text();
     StringReplace(s, ",", "."); // Replace comma with period for normal double conversion.
-    sets.TPMultiplier = StringToDouble(s);
-    m_EdtTPMultiplier.Text(DoubleToString(sets.TPMultiplier, CountDecimalPlaces(sets.TPMultiplier)));
+    double val = StringToDouble(s);
+    if (val <= 0) val = sets.TPMultiplier;
+    sets.TPMultiplier = val;
+    SetTPMultiplier(0, val);
+    m_EdtTPMultiplier.Text(DoubleToString(val, CountDecimalPlaces(val)));
+    if ((sets.TPLockedOnSL) || (sets.TakeProfitLevel != 0))
+    {
+        ProcessTPChange(true);
+    }
+}
+
+void CPositionSizeCalculator::UpdateAdditionalTPMultiplier(int i)
+{
+    if ((i < 1) || (i >= sets.TakeProfitsNumber)) return;
+    string s = AdditionalTPMultipliers[i - 1].Text();
+    StringReplace(s, ",", ".");
+    double val = StringToDouble(s);
+    if (val <= 0) val = GetTPMultiplier(i);
+    SetTPMultiplier(i, val);
+    AdditionalTPMultipliers[i - 1].Text(DoubleToString(val, CountDecimalPlaces(val)));
+    if ((sets.TPLockedOnSL) || (sets.TakeProfitLevel != 0))
+    {
+        ProcessTPChange(true);
+    }
+}
+
+void CPositionSizeCalculator::ProcessAdditionalTPButtonClick(int i)
+{
+    if ((i < 1) || (i >= sets.TakeProfitsNumber)) return;
+    tEntryLevel = sets.EntryLevel;
+    tStopLossLevel = sets.StopLossLevel;
+    sets.TP[i] = CalculateTPPriceForMultiplier(GetTPMultiplier(i));
+    TradingTPEdits[i].Text(DoubleToString(sets.TP[i], _Digits));
+    if (!sets.TPDistanceInPoints) AdditionalTPEdits[i - 1].Text(DoubleToString(sets.TP[i], _Digits));
+    else AdditionalTPEdits[i - 1].Text(IntegerToString((int)MathRound(MathAbs(sets.TP[i] - tEntryLevel) / _Point)));
+    ProcessLineObjectsAfterUpdatingMultipleTP(i);
+    RefreshValues();
+    ChartRedraw();
 }
 
 // A public function to be run from event processing and from member functions.
