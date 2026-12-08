@@ -6,7 +6,7 @@
 #property copyright "EarnForex.com"
 #property link      "https://www.earnforex.com/metatrader-expert-advisors/Position-Sizer/"
 #property icon      "EF-Icon-64x64px.ico"
-#define VERSION "3.17"
+#define VERSION "3.17a"
 #property version VERSION
 
 #include "Translations\English.mqh"
@@ -159,8 +159,7 @@ input(name=INPUT_DESCRIPTION_SwitchTPPointsLevelHotKey) string SwitchTPPointsLev
 input(name=INPUT_DESCRIPTION_SwitchStopLimitPointsLevelHotKey) string SwitchStopLimitPointsLevelHotKey = "Shift+L"; // SwitchStopLimitPointsLevelHotKey: Switch stop-limit price between points and level.
 input(name=INPUT_DESCRIPTION_SwitchCostsPanelHotKey) string SwitchCostsPanelHotKey = "Shift+C"; // SwitchCostsPanelHotKey: Show/hide the Costs side panel.
 input group INPUT_GROUP_DESCRIPTION_MISCELLANEOUS
-input(name=INPUT_DESCRIPTION_TP_Multiplier) double TP_Multiplier = 1; // TP Multiplier for SL value (for take-profit button).
-input string TPMultipliers = "1.2,3.0"; // Comma-separated TP multipliers (TP1, TP2, ...)
+input(name=INPUT_DESCRIPTION_TP_Multiplier) string TP_Multiplier = "1.0"; // TP_Multiplier: TP multiplier(s) for SL value (for TP button). Comma-separated for multiple TPs.
 input(name=INPUT_DESCRIPTION_UseCommissionToSetTPDistance) bool UseCommissionToSetTPDistance = false; // UseCommissionToSetTPDistance: For TP button.
 input(name=INPUT_DESCRIPTION_ShowSpread) SHOW_SPREAD ShowSpread = No; // ShowSpread: Show current spread in points or as an SL ratio.
 input(name=INPUT_DESCRIPTION_AdditionalFunds) double AdditionalFunds = 0; // AdditionalFunds: Added to account balance for risk calculation.
@@ -208,15 +207,15 @@ int Mouse_Last_X = 0, Mouse_Last_Y = 0; // For SL/TP hotkeys.
 color LongButtonColorAdjusted, ShortButtonColorAdjusted, TradeButtonColorAdjusted; // Based on the DarkMode setting.
 bool DetectedColorMode;
 HotkeyDef Hotkeys[HK_COUNT];
-double ParsedTPMultipliers[];
 
-void ParseTPMultipliers()
+// Parses a comma-separated list of multipliers into ParsedTPMultipliers[]. Non-positive/invalid entries are skipped.
+void ParseTPMultipliers(const string multipliers_string)
 {
     ArrayResize(ParsedTPMultipliers, 0);
-    if (StringLen(TPMultipliers) == 0) return;
+    if (StringLen(multipliers_string) == 0) return;
 
     string parts[];
-    int count = StringSplit(TPMultipliers, ',', parts);
+    int count = StringSplit(multipliers_string, ',', parts);
     for (int i = 0; i < count; i++)
     {
         string part = parts[i];
@@ -231,13 +230,24 @@ void ParseTPMultipliers()
         ArrayResize(ParsedTPMultipliers, idx + 1);
         ParsedTPMultipliers[idx] = val;
     }
+    if (ArraySize(ParsedTPMultipliers) > 0) sets.TPMultiplier = ParsedTPMultipliers[0];
 }
 
+// Resets the multipliers to the TP_Multiplier input parameter.
+void ResetTPMultipliersToInput()
+{
+    sets.TPMultiplier = 1;
+    ParseTPMultipliers(TP_Multiplier);
+}
+
+// Returns the multiplier for TP #tp_index (0-based). TPs beyond the given list are placed at First multiplier x N.
 double GetTPMultiplier(int tp_index)
 {
     if ((tp_index >= 0) && (tp_index < ArraySize(ParsedTPMultipliers)) && (ParsedTPMultipliers[tp_index] > 0))
         return ParsedTPMultipliers[tp_index];
-    return sets.TPMultiplier;
+    double first = ((ArraySize(ParsedTPMultipliers) > 0) && (ParsedTPMultipliers[0] > 0)) ? ParsedTPMultipliers[0] : sets.TPMultiplier;
+    if (tp_index <= 0) return first;
+    return NormalizeDouble(first * (tp_index + 1), 8);
 }
 
 void SetTPMultiplier(int tp_index, double value)
@@ -246,18 +256,37 @@ void SetTPMultiplier(int tp_index, double value)
     int old_size = ArraySize(ParsedTPMultipliers);
     if (tp_index >= old_size)
     {
+        double fill[]; // Compute fallback values before resizing.
+        ArrayResize(fill, tp_index);
+        for (int i = old_size; i < tp_index; i++)
+        {
+            fill[i] = GetTPMultiplier(i);
+        }
         ArrayResize(ParsedTPMultipliers, tp_index + 1);
         for (int i = old_size; i < tp_index; i++)
         {
-            ParsedTPMultipliers[i] = sets.TPMultiplier;
+            ParsedTPMultipliers[i] = fill[i];
         }
     }
     ParsedTPMultipliers[tp_index] = value;
+    if (tp_index == 0) sets.TPMultiplier = value;
+}
+
+// Serializes the multipliers for the settings file.
+string TPMultipliersToString()
+{
+    string result = "";
+    int size = ArraySize(ParsedTPMultipliers);
+    for (int i = 0; i < size; i++)
+    {
+        if (i > 0) result += ",";
+        result += DoubleToString(ParsedTPMultipliers[i], CountDecimalPlaces(ParsedTPMultipliers[i]));
+    }
+    return result;
 }
 
 int OnInit()
 {
-    ParseTPMultipliers();
     if (AutoDetectDarkMode) DetectedColorMode = DetectDarkMode();
     else DetectedColorMode = DarkMode;
     
@@ -354,7 +383,7 @@ int OnInit()
         sets.EntryLevel = EntryLevel;
         sets.StopLossLevel = StopLossLevel;
         sets.TakeProfitLevel = TakeProfitLevel; // Optional
-        sets.TPMultiplier = TP_Multiplier;
+        ResetTPMultipliersToInput();
         sets.TakeProfitsNumber = DefaultTakeProfitsNumber;
         if (sets.TakeProfitsNumber < 1) sets.TakeProfitsNumber = 1; // At least one TP.
         ArrayResize(sets.TP, sets.TakeProfitsNumber);

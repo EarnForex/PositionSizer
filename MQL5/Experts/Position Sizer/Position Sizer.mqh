@@ -6,6 +6,14 @@
 #include "Defines.mqh"
 #include <ChartObjects\ChartObjectsTxtControls.mqh>
 
+// Per-TP multiplier helpers (defined in Position Sizer.mq5).
+double ParsedTPMultipliers[];
+double GetTPMultiplier(int tp_index);
+void   SetTPMultiplier(int tp_index, double value);
+void   ParseTPMultipliers(const string multipliers_string);
+void   ResetTPMultipliersToInput();
+string TPMultipliersToString();
+
 class CPositionSizeCalculator : public CAppDialog
 {
 private:
@@ -3041,8 +3049,6 @@ void CPositionSizeCalculator::DoPrefillAdditionalTPsBasedOnMain()
     }
 }
 
-double GetTPMultiplier(int tp_index);
-
 double CPositionSizeCalculator::CalculateTPPriceForMultiplier(const double mult)
 {
     double tp_distance = 0;
@@ -4470,6 +4476,8 @@ void CPositionSizeCalculator::OnClickBtnTakeProfitsNumberAdd()
         }
         MainTabList.MoveListElementByName(name, index + 5);
     }
+    double mult = GetTPMultiplier(sets.TakeProfitsNumber - 1);
+    AdditionalTPMultipliers[sets.TakeProfitsNumber - 2].Text(DoubleToString(mult, CountDecimalPlaces(mult)));
 
     // Proceed to generating new panel fields for the Trading tab.
 
@@ -5082,17 +5090,22 @@ void CPositionSizeCalculator::OnChangeChkTPLockedOnSL()
     }
 }
 
-void SetTPMultiplier(int tp_index, double value);
-
 void CPositionSizeCalculator::OnEndEditEdtTPMultiplier()
 {
     string s = m_EdtTPMultiplier.Text();
     StringReplace(s, ",", "."); // Replace comma with period for normal double conversion.
     double val = StringToDouble(s);
     if (val <= 0) val = sets.TPMultiplier;
-    sets.TPMultiplier = val;
     SetTPMultiplier(0, val);
     m_EdtTPMultiplier.Text(DoubleToString(val, CountDecimalPlaces(val)));
+    if (sets.TakeProfitsNumber > 1)
+    {
+        for (int i = 0; i < sets.TakeProfitsNumber - 1; i++)
+        {
+            double m = GetTPMultiplier(i + 1);
+            AdditionalTPMultipliers[i].Text(DoubleToString(m, CountDecimalPlaces(m)));
+        }
+    }
     if ((sets.TPLockedOnSL) || (sets.TakeProfitLevel != 0))
     {
         ProcessTPChange(true);
@@ -5780,6 +5793,11 @@ bool CPositionSizeCalculator::SaveSettingsOnDisk(string symbol = "")
     FileWrite(fh, DoubleToString(sets.TakeProfitLevel, digits));
     FileWrite(fh, "TPMultiplier");
     FileWrite(fh, DoubleToString(sets.TPMultiplier, CountDecimalPlaces(sets.TPMultiplier)));
+    if (ArraySize(ParsedTPMultipliers) > 0)
+    {
+        FileWrite(fh, "TPMultipliers");
+        FileWrite(fh, TPMultipliersToString());
+    }
     FileWrite(fh, "TakeProfitsNumber");
     FileWrite(fh, IntegerToString(sets.TakeProfitsNumber));
     FileWrite(fh, "StopPriceLevel");
@@ -6072,7 +6090,7 @@ bool CPositionSizeCalculator::SaveSettingsOnDisk(string symbol = "")
         FileWrite(fh, "Parameter_DefaultStopLimitDistanceInPoints");
         FileWrite(fh, IntegerToString(DefaultStopLimitDistanceInPoints));
         FileWrite(fh, "Parameter_TP_Multiplier");
-        FileWrite(fh, DoubleToString(TP_Multiplier, CountDecimalPlaces(TP_Multiplier)));
+        FileWrite(fh, TP_Multiplier);
         FileWrite(fh, "Parameter_DefaultMarginUtilizationBase");
         FileWrite(fh, IntegerToString(DefaultMarginUtilizationBase));
         FileWrite(fh, "Parameter_DefaultMUBStartingBalance");
@@ -6117,6 +6135,7 @@ bool CPositionSizeCalculator::LoadSettingsFromDisk()
         }
     }
 
+    ArrayResize(ParsedTPMultipliers, 0); // Old settings files may not contain per-TP multipliers.
     while (!FileIsEnding(fh))
     {
         string var_name = FileReadString(fh);
@@ -6131,6 +6150,8 @@ bool CPositionSizeCalculator::LoadSettingsFromDisk()
             sets.TakeProfitLevel = StringToDouble(var_content);
         else if (var_name == "TPMultiplier")
             sets.TPMultiplier = StringToDouble(var_content);
+        else if (var_name == "TPMultipliers")
+            ParseTPMultipliers(var_content);
         else if (var_name == "TakeProfitsNumber")
         {
             sets.TakeProfitsNumber = (int)StringToInteger(var_content);
@@ -6623,7 +6644,7 @@ bool CPositionSizeCalculator::LoadSettingsFromDisk()
             }
             else if (var_name == "Parameter_TP_Multiplier")
             {
-                if (MathAbs(StringToDouble(var_content) - TP_Multiplier) > 0.005) sets.TPMultiplier = TP_Multiplier;
+                if (var_content != TP_Multiplier) ResetTPMultipliersToInput(); // Reset panel multipliers only if the input itself changed.
             }
             else if (var_name == "Parameter_DefaultMarginUtilizationBase")
             {

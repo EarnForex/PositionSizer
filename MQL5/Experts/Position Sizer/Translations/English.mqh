@@ -523,7 +523,7 @@
 #define INPUT_DESCRIPTION_SwitchStopLimitPointsLevelHotKey "Switch stop-limit price between points and level."
 #define INPUT_DESCRIPTION_SwitchCostsPanelHotKey "SwitchCostsPanelHotKey: Show/hide the Costs side panel."
 #define INPUT_GROUP_DESCRIPTION_MISCELLANEOUS "Miscellaneous"
-#define INPUT_DESCRIPTION_TP_Multiplier "TP Multiplier for SL value (for take-profit button)."
+#define INPUT_DESCRIPTION_TP_Multiplier "TP multiplier(s) for SL value (for take-profit button). Comma-separated for multiple TPs, e.g. 1.2,3.0."
 #define INPUT_DESCRIPTION_UseCommissionToSetTPDistance "UseCommissionToSetTPDistance: For TP button."
 #define INPUT_DESCRIPTION_ShowSpread "ShowSpread: Show current spread in points or as an SL ratio."
 #define INPUT_DESCRIPTION_AdditionalFunds "AdditionalFunds: Added to account balance for risk calculation."
