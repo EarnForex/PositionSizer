@@ -3077,19 +3077,29 @@ double CPositionSizeCalculator::CalculateTPPriceForMultiplier(const double mult)
 void CPositionSizeCalculator::ProcessTPChange(const bool tp_button_click)
 {
     double new_tp[];
+    bool should_update_tp[];
     ArrayResize(new_tp, sets.TakeProfitsNumber);
+    ArrayResize(should_update_tp, sets.TakeProfitsNumber);
+    ArrayInitialize(should_update_tp, false);
+
+    should_update_tp[0] = true;
+    new_tp[0] = CalculateTPPriceForMultiplier((sets.TakeProfitsNumber > 1) ? GetTPMultiplier(0) : sets.TPMultiplier);
+    sets.TakeProfitLevel = new_tp[0];
+
     if (sets.TakeProfitsNumber > 1)
     {
-        for (int i = 0; i < sets.TakeProfitsNumber; i++)
+        for (int i = 1; i < sets.TakeProfitsNumber; i++)
         {
-            new_tp[i] = CalculateTPPriceForMultiplier(GetTPMultiplier(i));
+            if ((sets.TPLockedOnSL) || ((PrefillAdditionalTPsBasedOnMain) && ((sets.TP[i] == 0) || ((tTakeProfitLevel == 0) && (sets.TakeProfitLevel != 0)))))
+            {
+                should_update_tp[i] = true;
+                new_tp[i] = CalculateTPPriceForMultiplier(GetTPMultiplier(i));
+            }
+            else
+            {
+                new_tp[i] = sets.TP[i];
+            }
         }
-        sets.TakeProfitLevel = new_tp[0];
-    }
-    else
-    {
-        new_tp[0] = CalculateTPPriceForMultiplier(sets.TPMultiplier);
-        sets.TakeProfitLevel = new_tp[0];
     }
 
     bool tp_changed = (tTakeProfitLevel != sets.TakeProfitLevel);
@@ -3097,7 +3107,7 @@ void CPositionSizeCalculator::ProcessTPChange(const bool tp_button_click)
     {
         for (int i = 0; i < sets.TakeProfitsNumber; i++)
         {
-            if (sets.TP[i] != new_tp[i])
+            if ((should_update_tp[i]) && (sets.TP[i] != new_tp[i]))
             {
                 tp_changed = true;
                 break;
@@ -3111,6 +3121,7 @@ void CPositionSizeCalculator::ProcessTPChange(const bool tp_button_click)
         {
             for (int i = 0; i < sets.TakeProfitsNumber; i++)
             {
+                if (!should_update_tp[i]) continue;
                 sets.TP[i] = new_tp[i];
                 TradingTPEdits[i].Text(DoubleToString(sets.TP[i], _Digits));
                 if (i > 0)
@@ -3159,7 +3170,7 @@ void CPositionSizeCalculator::ProcessTPChange(const bool tp_button_click)
             // Move multiple TP lines.
             for (int i = 1; i < sets.TakeProfitsNumber; i++)
             {
-                ObjectSetDouble(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_PRICE, sets.TP[i]);
+                if (should_update_tp[i]) ObjectSetDouble(ChartID(), ObjectPrefix + "TakeProfitLine" + IntegerToString(i), OBJPROP_PRICE, sets.TP[i]);
             }
         }
         if (!sets.TPLockedOnSL)
@@ -5106,10 +5117,7 @@ void CPositionSizeCalculator::OnEndEditEdtTPMultiplier()
             AdditionalTPMultipliers[i].Text(DoubleToString(m, CountDecimalPlaces(m)));
         }
     }
-    if ((sets.TPLockedOnSL) || (sets.TakeProfitLevel != 0))
-    {
-        ProcessTPChange(true);
-    }
+    ProcessTPChange(true);
 }
 
 void CPositionSizeCalculator::UpdateAdditionalTPMultiplier(int i)
@@ -5121,10 +5129,8 @@ void CPositionSizeCalculator::UpdateAdditionalTPMultiplier(int i)
     if (val <= 0) val = GetTPMultiplier(i);
     SetTPMultiplier(i, val);
     AdditionalTPMultipliers[i - 1].Text(DoubleToString(val, CountDecimalPlaces(val)));
-    if ((sets.TPLockedOnSL) || (sets.TakeProfitLevel != 0))
-    {
-        ProcessTPChange(true);
-    }
+    if (sets.TPLockedOnSL) ProcessTPChange(true);
+    else ProcessAdditionalTPButtonClick(i);
 }
 
 void CPositionSizeCalculator::ProcessAdditionalTPButtonClick(int i)
